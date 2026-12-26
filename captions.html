@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Captions</title>
+<style>
+  :root {
+    --bg: #000000;
+    --text: #ffffff;
+    --old: #9a9a9a;
+    --live: #ffe066;
+    --bar: #1a1a1a;
+    --btn: #2c2c2c;
+    --go: #1f9d55;
+    --stop: #c0392b;
+    --size: 34px;
+  }
+  body.light {
+    --bg: #ffffff;
+    --text: #000000;
+    --old: #666666;
+    --live: #0047b3;
+    --bar: #eeeeee;
+    --btn: #d6d6d6;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  /* Status line at the top */
+  #status {
+    padding: 10px 16px;
+    font-size: 18px;
+    color: var(--old);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #777;
+  }
+  #dot.on { background: #2ecc71; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* The captions */
+  #captions {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 18px 18px;
+    font-size: var(--size);
+    line-height: 1.3;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  #captions p { margin: 0 0 .35em; }
+  #captions p.old { color: var(--old); }
+  #captions p.recent { color: var(--text); }
+  #captions p.live { color: var(--live); }
+  #hint {
+    color: var(--old);
+    font-weight: 400;
+    font-size: 24px;
+    text-align: center;
+    margin: auto 0;
+  }
+
+  /* Button bar at the bottom */
+  #bar {
+    background: var(--bar);
+    padding: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
+    gap: 10px;
+  }
+  button {
+    font-size: 22px;
+    font-weight: 700;
+    border: none;
+    border-radius: 14px;
+    padding: 16px 6px;
+    background: var(--btn);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:active { transform: scale(.97); }
+  #startBtn {
+    grid-column: 1 / -1;
+    font-size: 30px;
+    padding: 22px;
+    background: var(--go);
+    color: #fff;
+  }
+  #startBtn.running { background: var(--stop); }
+</style>
+</head>
+<body>
+
+<div id="status"><span id="dot"></span><span id="statusText">Tap Start to begin</span></div>
+
+<div id="captions">
+  <div id="hint">Tap <b>Start</b>, then let the phone listen.<br>Words will appear here.</div>
+</div>
+
+<div id="bar">
+  <button id="startBtn">Start</button>
+  <button id="smallerBtn" aria-label="Smaller text">A−</button>
+  <button id="biggerBtn" aria-label="Bigger text">A+</button>
+  <button id="clearBtn">Clear</button>
+  <button id="themeBtn">Light</button>
+</div>
+
+<script>
+/* =========================================================
+   CAPTIONS — speech to text for Dad
+   Three simple parts:
+     1. SETTINGS   – things you can tweak
+     2. LISTENER   – turns speech into text (phone microphone)
+     3. DISPLAYS   – shows the text (phone screen now, glasses later)
+   ========================================================= */
+
+/* ---------- 1. SETTINGS ---------- */
+const SETTINGS = {
+  language: 'en-US',   // language to listen for
+  linesToKeep: 6,      // how many past lines stay on screen
+  minSize: 20,         // smallest text size (px)
+  maxSize: 80,         // biggest text size (px)
+  sizeStep: 6          // how much A+ / A- changes the size
+};
+
+// Small helper so saved settings never break the page
+function load(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v; }
+  catch (e) { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) {}
+}
+
+/* ---------- 3. DISPLAYS ----------
+   Every display gets the same two things:
+     lines – finished sentences (oldest first)
+     live  – the words being heard right now (may change)
+   To add the glasses later, write a glassesDisplay with an
+   update(lines, live) function and add it to the list below.
+*/
+const screenDisplay = {
+  box: document.getElementById('captions'),
+  update(lines, live) {
+    this.box.innerHTML = '';
+    if (lines.length === 0 && !live) return;
+    lines.forEach((text, i) => {
+      const p = document.createElement('p');
+      // newest finished line is bright, older ones are grey
+      p.className = (i === lines.length - 1 && !live) ? 'recent' : 'old';
+      p.textContent = text;
+      this.box.appendChild(p);
+    });
+    if (live) {
+      const p = document.createElement('p');
+      p.className = 'live';
+      p.textContent = live;
+      this.box.appendChild(p);
+    }
+    this.box.scrollTop = this.box.scrollHeight;
+  },
+  clear() {
+    this.box.innerHTML = '<div id="hint">Cleared. Words will appear here.</div>';
+  }
+};
+
+const displays = [screenDisplay];
+// LATER: displays.push(glassesDisplay);
+
+let lines = [];   // finished lines
+let live = '';    // words in progress
+
+function showCaptions() {
+  displays.forEach(d => d.update(lines, live));
+}
+
+function addFinishedLine(text) {
+  text = text.trim();
+  if (!text) return;
+  // Capitalize the first letter so it reads nicely
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  const last = lines[lines.length - 1];
+  // Some Android phones repeat the earlier words; replace instead of doubling
+  if (last && text.toLowerCase().startsWith(last.toLowerCase())) {
+    lines[lines.length - 1] = text;
+  } else if (last && last.toLowerCase() === text.toLowerCase()) {
+    return;
+  } else {
+    lines.push(text);
+  }
+  while (lines.length > SETTINGS.linesToKeep) lines.shift();
+}
+
+/* ---------- 2. LISTENER ---------- */
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const startBtn = document.getElementById('startBtn');
+const dot = document.getElementById('dot');
+const statusText = document.getElementById('statusText');
+
+let recognizer = null;
+let wantRunning = false;   // true while the user has pressed Start
+let wakeLock = null;
+
+function setStatus(text, on) {
+  statusText.textContent = text;
+  dot.classList.toggle('on', !!on);
+}
+
+if (!SpeechRecognition) {
+  setStatus('This browser can’t do speech-to-text. Open this page in Google Chrome.', false);
+  startBtn.disabled = true;
+  startBtn.textContent = 'Not supported';
+} else {
+  recognizer = new SpeechRecognition();
+  recognizer.lang = SETTINGS.language;
+  recognizer.continuous = true;      // keep listening
+  recognizer.interimResults = true;  // show words as they're heard
+
+  recognizer.onstart = () => setStatus('Listening…', true);
+
+  recognizer.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const piece = event.results[i][0].transcript;
+      if (event.results[i].isFinal) {
+        addFinishedLine(piece);
+      } else {
+        interim += piece;
+      }
+    }
+    live = interim.trim();
+    showCaptions();
+  };
+
+  recognizer.onerror = (event) => {
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      wantRunning = false;
+      updateButton();
+      setStatus('Microphone blocked. Allow the microphone for this page, then tap Start.', false);
+    } else if (event.error === 'network') {
+      setStatus('No internet connection — trying again…', false);
+    }
+    // 'no-speech' and 'aborted' are normal; it will restart on its own
+  };
+
+  // The phone stops listening after pauses. If Start is on, restart it.
+  recognizer.onend = () => {
+    if (live) { addFinishedLine(live); live = ''; showCaptions(); }
+    if (wantRunning) {
+      setTimeout(() => { try { recognizer.start(); } catch (e) {} }, 250);
+    } else {
+      setStatus('Stopped. Tap Start to listen again.', false);
+    }
+  };
+}
+
+async function keepScreenOn(on) {
+  try {
+    if (on && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (e) { /* not available — fine */ }
+}
+// The screen lock is dropped when the app is hidden; take it back on return
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wantRunning) keepScreenOn(true);
+});
+
+function updateButton() {
+  startBtn.textContent = wantRunning ? 'Stop' : 'Start';
+  startBtn.classList.toggle('running', wantRunning);
+}
+
+startBtn.addEventListener('click', () => {
+  if (!recognizer) return;
+  wantRunning = !wantRunning;
+  updateButton();
+  if (wantRunning) {
+    const hint = document.getElementById('hint');
+    if (hint) hint.remove();
+    setStatus('Starting…', false);
+    try { recognizer.start(); } catch (e) {}
+    keepScreenOn(true);
+  } else {
+    try { recognizer.stop(); } catch (e) {}
+    keepScreenOn(false);
+  }
+});
+
+/* ---------- Buttons: size, clear, light/dark ---------- */
+let size = parseInt(load('captionSize', '34'), 10) || 34;
+function applySize() {
+  document.documentElement.style.setProperty('--size', size + 'px');
+  save('captionSize', size);
+}
+document.getElementById('biggerBtn').onclick = () => {
+  size = Math.min(SETTINGS.maxSize, size + SETTINGS.sizeStep); applySize();
+};
+document.getElementById('smallerBtn').onclick = () => {
+  size = Math.max(SETTINGS.minSize, size - SETTINGS.sizeStep); applySize();
+};
+applySize();
+
+document.getElementById('clearBtn').onclick = () => {
+  lines = []; live = '';
+  displays.forEach(d => d.clear && d.clear());
+};
+
+const themeBtn = document.getElementById('themeBtn');
+function applyTheme(light) {
+  document.body.classList.toggle('light', light);
+  themeBtn.textContent = light ? 'Dark' : 'Light';
+  save('captionLight', light ? '1' : '0');
+}
+themeBtn.onclick = () => applyTheme(!document.body.classList.contains('light'));
+applyTheme(load('captionLight', '0') === '1');
+</script>
+</body>
+</html>
